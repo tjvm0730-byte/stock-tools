@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import math
+import re
 from datetime import datetime
 from email.utils import parsedate_to_datetime
 from zoneinfo import ZoneInfo
@@ -21,10 +22,12 @@ st.set_page_config(page_title="종목분석기", page_icon="📈", layout="wide"
 
 KST = ZoneInfo("Asia/Seoul")   # 배포 서버(UTC)에서도 한국 날짜 기준으로 동작
 DISCLAIMER = "본 자료는 투자 참고용이며 특정 종목의 매수·매도 권유가 아닙니다. 투자 판단과 책임은 투자자 본인에게 있습니다."
-UP, DOWN = "#e53935", "#1e88e5"          # 상승 빨강 / 하락 파랑 (국내 관행)
+UP, DOWN = "#d32f2f", "#1565c0"          # 상승 빨강 / 하락 파랑 (국내 관행, 진한 색)
+GREY = "#444444"                          # 보조 텍스트(연회색 금지)
 PERIODS = {"3개월": 90, "6개월": 180, "1년": 365, "2년": 730}
-MA_COLORS = {5: "#ff9800", 20: "#43a047", 60: "#8e24aa", 120: "#546e7a"}
-CHART_CFG = {"displaylogo": False, "locale": "ko"}
+MA_COLORS = {5: "#ef6c00", 20: "#2e7d32", 60: "#6a1b9a", 120: "#37474f"}
+MA_DEFAULT = [20, 60]                     # 기본은 20일·60일선만(색 수를 줄여 단순하게)
+CHART_CFG = {"displaylogo": False, "locale": "ko", "displayModeBar": False}   # 확대/저장 도구막대 숨김(단순하게)
 
 
 # ---------- 데이터 로딩 (캐시) ----------
@@ -133,7 +136,7 @@ def table(df: pd.DataFrame, core: list[str], height: int | None = None, key: str
     kw = {"height": height} if height else {}
     st.dataframe(df[core], hide_index=True, width="stretch", **kw)
     if [c for c in df.columns if c not in core]:
-        with st.expander("전체 컬럼 보기"):
+        with st.expander("표의 나머지 항목 보기"):
             st.dataframe(df, hide_index=True, width="stretch")
 
 
@@ -143,17 +146,20 @@ def xcat(idx: pd.DatetimeIndex) -> list[str]:
 
 def base_layout(fig: go.Figure, height: int, title: str | None = None):
     fig.update_layout(
-        height=height, title=title, margin=dict(l=10, r=10, t=40 if title else 20, b=10),
-        legend=dict(orientation="h", yanchor="bottom", y=1.01, xanchor="left", x=0, font=dict(size=10), itemwidth=30),
-        hovermode="x unified", template="plotly_white", font=dict(family="Malgun Gothic, Noto Sans KR, sans-serif"),
+        height=height, title=title, margin=dict(l=10, r=10, t=44 if title else 28, b=10),
+        legend=dict(orientation="h", yanchor="bottom", y=1.01, xanchor="left", x=0, font=dict(size=14), itemwidth=40),
+        hovermode="x unified", template="plotly_white",
+        font=dict(family="Malgun Gothic, Noto Sans KR, sans-serif", size=15, color="#1a1a1a"),
+        hoverlabel=dict(font_size=15),
     )
-    fig.update_xaxes(showgrid=False)
+    fig.update_xaxes(showgrid=False, tickfont=dict(size=14))
+    fig.update_yaxes(tickfont=dict(size=14))
     return fig
 
 
 # ---------- 차트 ----------
 def candle_chart(dfw: pd.DataFrame, levels: list[dict], sig: pd.DataFrame,
-                 show_bb: bool, show_levels: bool, show_signals: bool, show_ma: bool,
+                 show_bb: bool, show_levels: bool, show_signals: bool, ma_windows: list[int],
                  max_signals: int | None = 12) -> go.Figure:
     """max_signals: 차트에 표시할 최근 시그널 개수(None이면 전체). 표에는 영향 없음."""
     x = xcat(dfw.index)
@@ -161,21 +167,20 @@ def candle_chart(dfw: pd.DataFrame, levels: list[dict], sig: pd.DataFrame,
     fig.add_trace(go.Candlestick(
         x=x, open=dfw["open"], high=dfw["high"], low=dfw["low"], close=dfw["close"], name="일봉",
         increasing_line_color=UP, increasing_fillcolor=UP, decreasing_line_color=DOWN, decreasing_fillcolor=DOWN,
-        whiskerwidth=0.3, line_width=1,
+        whiskerwidth=0.4, line_width=1.5,
     ), row=1, col=1)
-    if show_ma:
-        for w, c in MA_COLORS.items():
-            col = f"ma{w}"
-            if col in dfw and dfw[col].notna().any():
-                fig.add_trace(go.Scatter(x=x, y=dfw[col], name=f"MA{w}", line=dict(color=c, width=1.2),
-                                         hovertemplate=f"MA{w} %{{y:,.0f}}<extra></extra>"), row=1, col=1)
+    for w in ma_windows:
+        col, c = f"ma{w}", MA_COLORS[w]
+        if col in dfw and dfw[col].notna().any():
+            fig.add_trace(go.Scatter(x=x, y=dfw[col], name=f"{w}일선", line=dict(color=c, width=2.5),
+                                     hovertemplate=f"{w}일 평균 %{{y:,.0f}}<extra></extra>"), row=1, col=1)
     if show_bb:
         bb = ind.bollinger(dfw)
-        fig.add_trace(go.Scatter(x=x, y=bb["upper"], name="BB 상단", line=dict(color="#9e9e9e", width=1, dash="dot"),
-                                 hovertemplate="BB상단 %{y:,.0f}<extra></extra>"), row=1, col=1)
-        fig.add_trace(go.Scatter(x=x, y=bb["lower"], name="BB 하단", line=dict(color="#9e9e9e", width=1, dash="dot"),
-                                 fill="tonexty", fillcolor="rgba(158,158,158,0.08)",
-                                 hovertemplate="BB하단 %{y:,.0f}<extra></extra>"), row=1, col=1)
+        fig.add_trace(go.Scatter(x=x, y=bb["upper"], name="밴드 위", line=dict(color="#616161", width=2, dash="dot"),
+                                 hovertemplate="밴드 위 %{y:,.0f}<extra></extra>"), row=1, col=1)
+        fig.add_trace(go.Scatter(x=x, y=bb["lower"], name="밴드 아래", line=dict(color="#616161", width=2, dash="dot"),
+                                 fill="tonexty", fillcolor="rgba(97,97,97,0.08)",
+                                 hovertemplate="밴드 아래 %{y:,.0f}<extra></extra>"), row=1, col=1)
     if show_levels:
         lo, hi = float(dfw["low"].min()) * 0.97, float(dfw["high"].max()) * 1.03
         for lv in levels:
@@ -183,15 +188,15 @@ def candle_chart(dfw: pd.DataFrame, levels: list[dict], sig: pd.DataFrame,
                 continue
             if lv["source"] == "pivot":
                 color = "#2e7d32" if lv["kind"] == "support" else "#c62828"
-                dash, width = "solid", 1.6
+                dash, width = "solid", 2.5
             elif lv["source"].startswith("ma"):
-                color, dash, width = MA_COLORS[int(lv["source"][2:])], "dash", 1
+                color, dash, width = MA_COLORS[int(lv["source"][2:])], "dash", 2
             else:
-                color, dash, width = "#6a1b9a", "dot", 1
+                color, dash, width = "#6a1b9a", "dot", 2
             pos = "top right" if lv["source"] == "pivot" else ("bottom left" if lv["source"].startswith("52w") else "top left")
             fig.add_hline(y=lv["price"], line=dict(color=color, dash=dash, width=width), row=1, col=1,
                           annotation_text=lv["label"], annotation_position=pos,
-                          annotation_font=dict(size=11, color=color), annotation_bgcolor="rgba(255,255,255,0.75)")
+                          annotation_font=dict(size=14, color=color), annotation_bgcolor="rgba(255,255,255,0.85)")
     if show_signals and sig is not None and not sig.empty:
         s = sig[(sig.index >= dfw.index[0]) & (sig.index <= dfw.index[-1])]
         if max_signals:
@@ -200,24 +205,24 @@ def candle_chart(dfw: pd.DataFrame, levels: list[dict], sig: pd.DataFrame,
         if not b.empty:
             fig.add_trace(go.Scatter(
                 x=xcat(b.index), y=b["price"] * 0.985, mode="markers", name="매수 포인트",
-                marker=dict(symbol="triangle-up", size=14, color="#ff1744", line=dict(color="#7f0000", width=1)),
+                marker=dict(symbol="triangle-up", size=20, color=UP, line=dict(color="#7f0000", width=1.5)),
                 customdata=b["reason"], hovertemplate="<b>매수 포인트</b> %{x}<br>%{customdata}<extra></extra>",
             ), row=1, col=1)
         if not sl.empty:
             fig.add_trace(go.Scatter(
                 x=xcat(sl.index), y=sl["price"] * 1.015, mode="markers", name="매도 포인트",
-                marker=dict(symbol="triangle-down", size=14, color="#2979ff", line=dict(color="#0d47a1", width=1)),
+                marker=dict(symbol="triangle-down", size=20, color=DOWN, line=dict(color="#0d47a1", width=1.5)),
                 customdata=sl["reason"], hovertemplate="<b>매도 포인트</b> %{x}<br>%{customdata}<extra></extra>",
             ), row=1, col=1)
     colors = [UP if c >= p else DOWN for c, p in zip(dfw["close"], dfw["close"].shift(1).fillna(dfw["close"]))]
     fig.add_trace(go.Bar(x=x, y=dfw["volume"], name="거래량", marker_color=colors, opacity=0.8, showlegend=False,
                          hovertemplate="거래량 %{y:,.0f}<extra></extra>"), row=2, col=1)
     if "ma20_vol" in dfw:
-        fig.add_trace(go.Scatter(x=x, y=dfw["ma20_vol"], name="거래량 20일평균", line=dict(color="#424242", width=1),
+        fig.add_trace(go.Scatter(x=x, y=dfw["ma20_vol"], name="거래량 20일평균", line=dict(color="#212121", width=2.5),
                                  showlegend=False, hovertemplate="20일평균 %{y:,.0f}<extra></extra>"), row=2, col=1)
-    base_layout(fig, 500)
-    fig.update_layout(xaxis_rangeslider_visible=False, hovermode="x")
-    fig.update_xaxes(type="category", nticks=8, tickangle=-30, tickfont=dict(size=10))
+    base_layout(fig, 520)
+    fig.update_layout(xaxis_rangeslider_visible=False, hovermode="x", showlegend=False)
+    fig.update_xaxes(type="category", nticks=6, tickangle=-30, tickfont=dict(size=14))
     fig.update_yaxes(tickformat=",", row=1, col=1)
     fig.update_yaxes(tickformat=",", row=2, col=1)
     return fig
@@ -229,13 +234,13 @@ def minute_chart(m: pd.DataFrame) -> go.Figure:
     fig.add_trace(go.Candlestick(x=x, open=m["open"], high=m["high"], low=m["low"], close=m["close"], name="1분봉",
                                  increasing_line_color=UP, increasing_fillcolor=UP,
                                  decreasing_line_color=DOWN, decreasing_fillcolor=DOWN), row=1, col=1)
-    fig.add_trace(go.Scatter(x=x, y=ind.vwap(m), name="VWAP", line=dict(color="#ff6f00", width=1.5),
-                             hovertemplate="VWAP %{y:,.0f}<extra></extra>"), row=1, col=1)
+    fig.add_trace(go.Scatter(x=x, y=ind.vwap(m), name="평균 체결가(VWAP)", line=dict(color="#ef6c00", width=2.5),
+                             hovertemplate="평균 체결가 %{y:,.0f}<extra></extra>"), row=1, col=1)
     colors = [UP if c >= p else DOWN for c, p in zip(m["close"], m["close"].shift(1).fillna(m["close"]))]
     fig.add_trace(go.Bar(x=x, y=m["volume"], name="거래량", marker_color=colors, showlegend=False), row=2, col=1)
     base_layout(fig, 450)
     fig.update_layout(xaxis_rangeslider_visible=False, hovermode="x")
-    fig.update_xaxes(type="category", nticks=10, tickfont=dict(size=10))
+    fig.update_xaxes(type="category", nticks=7, tickfont=dict(size=14))
     fig.update_yaxes(tickformat=",")
     return fig
 
@@ -244,31 +249,33 @@ def indicator_charts(dfw: pd.DataFrame) -> tuple[go.Figure, go.Figure]:
     """(RSI·MACD·스토캐스틱 500px, OBV·ATR 400px) 두 개의 차트."""
     x = xcat(dfw.index)
     f1 = make_subplots(rows=3, cols=1, shared_xaxes=True, vertical_spacing=0.07,
-                       subplot_titles=("RSI(14)", "MACD(12,26,9)", "스토캐스틱(14,3,3)"))
+                       subplot_titles=("RSI — 과열(70 위)·침체(30 아래) 정도", "MACD — 추세의 힘과 방향", "스토캐스틱 — 최근 가격 위치(80 위 과열·20 아래 침체)"))
     r = ind.rsi(dfw["close"])
-    f1.add_trace(go.Scatter(x=x, y=r, name="RSI", line=dict(color="#6a1b9a")), row=1, col=1)
-    f1.add_hline(y=70, line=dict(color=UP, dash="dot", width=1), row=1, col=1)
-    f1.add_hline(y=30, line=dict(color=DOWN, dash="dot", width=1), row=1, col=1)
+    f1.add_trace(go.Scatter(x=x, y=r, name="RSI", line=dict(color="#6a1b9a", width=2.5)), row=1, col=1)
+    f1.add_hline(y=70, line=dict(color=UP, dash="dot", width=2), row=1, col=1)
+    f1.add_hline(y=30, line=dict(color=DOWN, dash="dot", width=2), row=1, col=1)
     m = ind.macd(dfw["close"])
     f1.add_trace(go.Bar(x=x, y=m["hist"], name="히스토그램",
                         marker_color=[UP if v >= 0 else DOWN for v in m["hist"].fillna(0)]), row=2, col=1)
-    f1.add_trace(go.Scatter(x=x, y=m["macd"], name="MACD", line=dict(color="#1565c0")), row=2, col=1)
-    f1.add_trace(go.Scatter(x=x, y=m["signal"], name="시그널", line=dict(color="#ef6c00")), row=2, col=1)
+    f1.add_trace(go.Scatter(x=x, y=m["macd"], name="MACD", line=dict(color="#1565c0", width=2.5)), row=2, col=1)
+    f1.add_trace(go.Scatter(x=x, y=m["signal"], name="시그널", line=dict(color="#ef6c00", width=2.5)), row=2, col=1)
     st_ = ind.stochastic(dfw)
-    f1.add_trace(go.Scatter(x=x, y=st_["k"], name="%K", line=dict(color="#1565c0")), row=3, col=1)
-    f1.add_trace(go.Scatter(x=x, y=st_["d"], name="%D", line=dict(color="#ef6c00")), row=3, col=1)
-    f1.add_hline(y=80, line=dict(color=UP, dash="dot", width=1), row=3, col=1)
-    f1.add_hline(y=20, line=dict(color=DOWN, dash="dot", width=1), row=3, col=1)
-    base_layout(f1, 500)
-    f2 = make_subplots(rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.1, subplot_titles=("OBV", "ATR(14)"))
+    f1.add_trace(go.Scatter(x=x, y=st_["k"], name="%K", line=dict(color="#1565c0", width=2.5)), row=3, col=1)
+    f1.add_trace(go.Scatter(x=x, y=st_["d"], name="%D", line=dict(color="#ef6c00", width=2.5)), row=3, col=1)
+    f1.add_hline(y=80, line=dict(color=UP, dash="dot", width=2), row=3, col=1)
+    f1.add_hline(y=20, line=dict(color=DOWN, dash="dot", width=2), row=3, col=1)
+    base_layout(f1, 560)
+    f2 = make_subplots(rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.12,
+                       subplot_titles=("OBV — 거래량으로 본 매집 흐름(올라가면 사는 힘)", "ATR — 하루 평균 변동 폭(원)"))
     o = ind.obv(dfw)
-    f2.add_trace(go.Scatter(x=x, y=o, name="OBV", line=dict(color="#2e7d32")), row=1, col=1)
-    f2.add_trace(go.Scatter(x=x, y=ind.sma(o, 20), name="OBV 20일평균", line=dict(color="#9e9e9e", dash="dash")), row=1, col=1)
-    f2.add_trace(go.Scatter(x=x, y=ind.atr(dfw), name="ATR", line=dict(color="#5d4037")), row=2, col=1)
-    base_layout(f2, 400)
+    f2.add_trace(go.Scatter(x=x, y=o, name="OBV", line=dict(color="#2e7d32", width=2.5)), row=1, col=1)
+    f2.add_trace(go.Scatter(x=x, y=ind.sma(o, 20), name="OBV 20일평균", line=dict(color="#616161", width=2, dash="dash")), row=1, col=1)
+    f2.add_trace(go.Scatter(x=x, y=ind.atr(dfw), name="ATR", line=dict(color="#5d4037", width=2.5)), row=2, col=1)
+    base_layout(f2, 420)
     for f in (f1, f2):
-        f.update_layout(showlegend=False, hovermode="x", margin=dict(l=10, r=10, t=30, b=10))
-        f.update_xaxes(type="category", nticks=8, tickangle=-30, tickfont=dict(size=10))
+        f.update_layout(showlegend=False, hovermode="x", margin=dict(l=10, r=10, t=36, b=10))
+        f.update_annotations(font=dict(size=16, color="#1a1a1a"))
+        f.update_xaxes(type="category", nticks=6, tickangle=-30, tickfont=dict(size=14))
         f.update_yaxes(tickformat=",")
     return f1, f2
 
@@ -277,11 +284,12 @@ def radar_chart(scores: dict) -> go.Figure:
     cats = list(scores.keys())
     vals = list(scores.values())
     fig = go.Figure(go.Scatterpolar(r=vals + vals[:1], theta=cats + cats[:1], fill="toself",
-                                    line=dict(color="#1565c0"), fillcolor="rgba(21,101,192,0.25)",
+                                    line=dict(color="#1565c0", width=3), fillcolor="rgba(21,101,192,0.25)",
                                     hovertemplate="%{theta}: %{r}점<extra></extra>"))
-    fig.update_layout(polar=dict(radialaxis=dict(range=[0, 100], tickvals=[25, 50, 75, 100])),
-                      height=400, margin=dict(l=40, r=40, t=30, b=30), showlegend=False,
-                      font=dict(family="Malgun Gothic, Noto Sans KR, sans-serif"))
+    fig.update_layout(polar=dict(radialaxis=dict(range=[0, 100], tickvals=[25, 50, 75, 100], tickfont=dict(size=13)),
+                                 angularaxis=dict(tickfont=dict(size=16))),
+                      height=420, margin=dict(l=60, r=60, t=40, b=40), showlegend=False,
+                      font=dict(family="Malgun Gothic, Noto Sans KR, sans-serif", size=15, color="#1a1a1a"))
     return fig
 
 
@@ -310,43 +318,119 @@ def merge_news(code: str, name: str) -> pd.DataFrame:
     return df.drop_duplicates("key").drop(columns="key").reset_index(drop=True)
 
 
-def tile(col, label: str, value: str, sub: str | None = None, sub_color: str = "#555"):
-    """KPI 타일(HTML). st.metric은 좁은 칸에서 값을 '...'로 자르므로 직접 그린다."""
+def tile(label: str, value: str, sub: str | None = None, sub_color: str = GREY, extra_html: str = "") -> str:
+    """KPI 타일 HTML 한 칸. (st.metric은 좁은 칸에서 값을 '...'로 자르므로 직접 그린다)"""
     html = f"<div class='kpi-label'>{label}</div><div class='kpi-value'>{value}</div>"
     if sub:
         html += f"<div class='kpi-sub' style='color:{sub_color}'>{sub}</div>"
-    col.markdown(f"<div class='kpi'>{html}</div>", unsafe_allow_html=True)
+    return f"<div class='kpi'>{html}{extra_html}</div>"
+
+
+def guide(text: str):
+    """화면 설명 안내문(항상 보이게)."""
+    st.markdown(f"<div class='guide'>{text}</div>", unsafe_allow_html=True)
+
+
+def short_amount(s: str) -> tuple[str, str]:
+    """'4조 6,855억'·'4,325,000억' 같은 금액 문자열을 (숫자, 단위)로 줄인다. 예: ('4.7', '조')."""
+    try:
+        t = s.replace(",", "").replace(" ", "")
+        m = re.fullmatch(r"(?:(\d+)조)?(?:(\d+)억)?", t)
+        if m and (m.group(1) or m.group(2)):
+            v = int(m.group(1) or 0) * 10000 + int(m.group(2) or 0)   # 억 단위
+            if v >= 10000:
+                return f"{v / 10000:,.1f}", "조"
+            return f"{v:,}", "억"
+    except ValueError:
+        pass
+    return s, ""
+
+
+def unit(v: str, u: str) -> str:
+    """KPI 값 + 작은 단위 글자."""
+    return f"{v}<span class='unit'>{u}</span>" if u else v
+
+
+def legend_html(items: list[tuple[str, str, str]]):
+    """차트 범례를 HTML로(모바일에서 자연스럽게 줄바꿈). items: (모양, 색, 이름)."""
+    st.markdown("<div class='legend'>" + "".join(
+        f"<span><span class='sw' style='color:{c}'>{shape}</span>{name}</span>" for shape, c, name in items) + "</div>",
+        unsafe_allow_html=True)
 
 
 st.markdown("""<style>
-.kpi {padding:6px 4px 10px 4px}
-.kpi-label {font-size:13px;color:#666;margin-bottom:2px;white-space:nowrap}
-.kpi-value {font-size:26px;font-weight:600;line-height:1.25;word-break:keep-all}
-.kpi-sub {font-size:13px;margin-top:2px}
-.badge {background:#ffebee;color:#c62828;border-radius:10px;padding:1px 7px;font-size:12px;font-weight:600;margin-left:4px}
+/* ---- 시니어 기준: 큰 글씨 · 높은 대비 · 큰 버튼 (기본 글자 18px는 테마 baseFontSize) ---- */
+html, body, .stMarkdown, .stMarkdown p, .stMarkdown li, label, input, .stCaption {line-height:1.6}
+.stTextInput input, .stNumberInput input {font-size:19px !important; min-height:50px; padding:10px 14px}
+.stTextInput label p, .stSelectbox label p, .stRadio label p, .stCheckbox label p, .stToggle label p, .stMultiSelect label p {font-size:18px !important}
+.stSelectbox div[data-baseweb="select"] > div, .stSelectbox input[role="combobox"], .stMultiSelect input {font-size:18px !important}
+.stSelectbox div[role="group"], .stSelectbox div[data-baseweb="select"] > div {min-height:50px}
+.stRadio div[role="radiogroup"] label {min-height:44px; padding:4px 8px}
+.stRadio div[role="radiogroup"] label p, .stCheckbox label p, .stToggle label p, [data-testid="stCheckbox"] p, [data-testid="stToggle"] p {font-size:18px !important}
+.stButton button, .stFormSubmitButton button {min-height:50px; font-size:19px !important; font-weight:700; padding:0 28px}
+.stTabs [data-baseweb="tab-list"], .stTabs [role="tablist"] {gap:8px}
+.stTabs [data-baseweb="tab"], .stTabs [data-testid="stTab"], .stTabs [role="tab"] {height:52px; min-height:52px; padding:0 22px; border-radius:8px 8px 0 0}
+.stTabs [data-baseweb="tab"] p, .stTabs [data-testid="stTab"] p, .stTabs [role="tab"] p {font-size:19px !important; font-weight:600}
+.stTabs [data-testid="stTab"][aria-selected="true"] {background:#eef4fb}
+@media (max-width: 600px) {
+  .stTabs [data-baseweb="tab-list"], .stTabs [role="tablist"] {gap:3px}
+  .stTabs [data-baseweb="tab"], .stTabs [data-testid="stTab"], .stTabs [role="tab"] {padding:0 9px}
+}
+[data-testid="stCaptionContainer"] p, .stCaption p, .stCaption {font-size:16px !important; color:#444 !important}
+[data-testid="stExpander"] summary p {font-size:18px !important}
+[data-testid="stMetricLabel"] p {font-size:17px !important; color:#333}
+[data-testid="stMetricDelta"] {font-size:16px !important}
+[data-testid="stAlert"] p {font-size:18px}
+h1 {font-size:2.2rem !important} h2 {font-size:1.7rem !important} h3 {font-size:1.4rem !important}
+.guide {background:#eef4fb; border-left:6px solid #1565c0; color:#1a1a1a; font-size:18px; line-height:1.6;
+        padding:12px 16px; border-radius:6px; margin:4px 0 14px 0}
+.kpi-grid {display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:12px; margin:6px 0 10px 0}
+@media (max-width: 900px) {.kpi-grid {grid-template-columns:repeat(2, minmax(0,1fr)); gap:8px} .kpi {padding:10px 10px}}
+.kpi {background:#f3f5f8; border-radius:10px; padding:12px 14px 12px 14px; min-height:112px}
+.kpi-label {font-size:16px; color:#444; margin-bottom:4px; font-weight:600}
+.kpi-value {font-size:32px; font-weight:700; line-height:1.2; color:#1a1a1a; overflow-wrap:anywhere;
+            font-variant-numeric:tabular-nums}
+.kpi-sub {font-size:16px; margin-top:4px; font-weight:600}
+.kpi-bar {height:14px; background:#d0d7e2; border-radius:7px; margin-top:12px; position:relative}
+.kpi-bar > div {height:14px; background:#1565c0; border-radius:7px}
+.badge {background:#ffebee; color:#b71c1c; border-radius:10px; padding:2px 9px; font-size:15px; font-weight:700; margin-left:6px}
+.news-src {color:#444; font-size:15px}
+.stAppDeployButton {display:none}   /* 고객 화면에서 Deploy 버튼 숨김 */
+.unit {font-size:18px; font-weight:600; margin-left:2px}
+.legend {display:flex; flex-wrap:wrap; gap:6px 18px; font-size:16px; color:#1a1a1a; margin:2px 0 4px 4px}
+.legend .sw {font-size:18px; margin-right:5px; font-weight:700}
+.small-note {color:#444; font-size:16px}
 </style>""", unsafe_allow_html=True)
 
 # ---------- 상단 컨트롤 ----------
 st.title("📈 종목분석기")
-st.caption("네이버 증권 데이터 기반 · 거래량 / 수급 / 뉴스 / 기술적 지표 / 지지·저항 / 매수·매도 포인트를 한 화면에")
+guide("이 프로그램은 종목 하나를 골라 <b>차트·지표·수급·뉴스·재무·종합 판단</b>을 한 화면에서 보여줍니다. "
+      "아래 칸에 <b>종목 이름이나 6자리 코드</b>를 넣고 <b>검색</b> 버튼을 누르세요.")
 
-keyword = st.text_input("종목명 또는 종목코드", value="삼성전자", placeholder="예: 삼성전자, 005930")
+if "keyword" not in st.session_state:
+    st.session_state["keyword"] = "삼성전자"
+with st.form("search_form", border=False):
+    f1_, f2_ = st.columns([4, 1])
+    typed = f1_.text_input("종목 이름 또는 종목 코드", value=st.session_state["keyword"], placeholder="예: 삼성전자 또는 005930")
+    f2_.markdown("<div style='height:30px'></div>", unsafe_allow_html=True)
+    submitted = f2_.form_submit_button("🔍 검색", type="primary", width="stretch")
+if submitted:
+    st.session_state["keyword"] = typed
+keyword = st.session_state["keyword"]
 results = search(keyword)
 if results:
     labels = [f"{r['name']} ({r['code']}) · {r['market']}" for r in results]
-    pick = st.selectbox("검색 결과", labels, index=0)
+    pick = st.selectbox("검색된 종목 (여러 개면 여기서 고르세요)", labels, index=0)
     sel = results[labels.index(pick)]
 else:
-    st.selectbox("검색 결과", ["검색 결과 없음"], disabled=True)
     sel = None
-c3, c4 = st.columns([3, 2])
-with c3:
-    period = st.radio("기간", list(PERIODS.keys()), index=2, horizontal=True)
-with c4:
-    auto = st.toggle("자동 새로고침(60초)", value=False, help="현재가·등락률 KPI를 60초마다 갱신합니다.")
+period = st.radio("차트 기간", list(PERIODS.keys()), index=2, horizontal=True)
+with st.expander("자세한 설정"):
+    auto = st.toggle("현재가 자동 새로고침 (60초마다)", value=False)
+    st.markdown("<p class='small-note'>켜 두면 맨 위 현재가·거래량 숫자가 60초마다 저절로 바뀝니다.</p>", unsafe_allow_html=True)
 
 if sel is None:
-    st.warning("종목을 찾지 못했습니다. 종목명(예: 삼성전자) 또는 6자리 코드(예: 005930)를 입력하세요.")
+    st.warning(f"'{keyword}' 종목을 찾지 못했습니다. 종목 이름(예: 삼성전자) 또는 6자리 코드(예: 005930)를 다시 입력하고 검색을 누르세요.")
     st.stop()
 
 code, name, market = sel["code"], sel["name"], sel["market"]
@@ -394,23 +478,29 @@ def render_kpi():
         hi52, lo52 = float(yr["high"].max()), float(yr["low"].min())
     pos52 = (price - lo52) / (hi52 - lo52) * 100 if hi52 > lo52 else float("nan")
 
-    up_dn = UP if (not math.isnan(chg) and chg > 0) else (DOWN if (not math.isnan(chg) and chg < 0) else "#555")
+    up_dn = UP if (not math.isnan(chg) and chg > 0) else (DOWN if (not math.isnan(chg) and chg < 0) else GREY)
     spike = not math.isnan(vol_mult) and vol_mult >= 2
-    k = st.columns(4) + st.columns(3)   # 모바일 대응: 4개 + 3개 두 줄
-    tile(k[0], f"{name} ({code}) · {status}", f"{price:,.0f}원",
-         f"{'▲' if chg > 0 else ('▼' if chg < 0 else '')} {won(abs(chg)) if not math.isnan(chg) else '-'}원 ({pct(chg_pct)})", up_dn)
-    tile(k[1], "거래량" + (" <span class='badge'>🔥 거래량 급증</span>" if spike else ""), f"{vol_today:,.0f}",
-         (f"전일 대비 {pct(vol_vs_prev, 1)} · 20일 평균 {vol_mult:.1f}배" if not math.isnan(vol_mult) else "-"),
-         UP if spike else "#555")
-    tile(k[2], "거래대금", infos.get("대금", "-"))
-    tile(k[3], "시가총액", infos.get("시총", "-"))
-    tile(k[4], "PER / PBR", f"{infos.get('PER', '-')} / {infos.get('PBR', '-')}")
-    tile(k[5], "외국인 보유비율", infos.get("외인소진율", "-"))
-    with k[6]:
-        st.markdown("<div class='kpi-label'>52주 고저 대비 위치</div>", unsafe_allow_html=True)
-        if not math.isnan(pos52):
-            st.progress(min(max(pos52 / 100, 0.0), 1.0), text=f"{pos52:.0f}%")
-            st.caption(f"저 {lo52:,.0f} ~ 고 {hi52:,.0f}")
+    vol_txt = unit(f"{vol_today / 1e4:,.0f}", "만주") if vol_today >= 1e5 else unit(f"{vol_today:,.0f}", "주")
+    if not math.isnan(pos52):
+        bar = (f"<div class='kpi-bar'><div style='width:{min(max(pos52, 0), 100):.0f}%'></div></div>"
+               f"<div class='kpi-sub' style='color:{GREY}'>최저 {lo52:,.0f} ~ 최고 {hi52:,.0f}</div>")
+        pos_txt = f"{pos52:.0f}%"
+    else:
+        bar, pos_txt = "", "-"
+    html = "<div class='kpi-grid'>" + "".join([
+        tile(f"{name} ({code}) · {status}", unit(f"{price:,.0f}", "원"),
+             f"{'▲' if chg > 0 else ('▼' if chg < 0 else '')} {won(abs(chg)) if not math.isnan(chg) else '-'}원 ({pct(chg_pct)})", up_dn),
+        tile("오늘 거래량" + (" <span class='badge'>🔥 급증</span>" if spike else ""), vol_txt,
+             (f"어제보다 {pct(vol_vs_prev, 1)} · 평소(20일 평균)의 {vol_mult:.1f}배" if not math.isnan(vol_mult) else "-"),
+             UP if spike else GREY),
+        tile("오늘 거래대금", unit(*short_amount(infos.get("대금", "-")))),
+        tile("시가총액", unit(*short_amount(infos.get("시총", "-")))),
+        tile("PER / PBR (배)", f"{infos.get('PER', '-').replace('배', '')} / {infos.get('PBR', '-').replace('배', '')}",
+             "주가 ÷ 이익 / 주가 ÷ 자산 (낮을수록 저평가)"),
+        tile("외국인 보유비율", infos.get("외인소진율", "-")),
+        tile("1년 최저~최고 사이 위치", pos_txt, extra_html=bar),
+    ]) + "</div>"
+    st.markdown(html, unsafe_allow_html=True)
     if auto:
         st.caption(f"마지막 갱신 {datetime.now(KST).strftime('%H:%M:%S')} · 60초마다 자동 갱신")
 
@@ -421,92 +511,116 @@ else:
     render_kpi()
 
 if not valid:
-    st.warning(f"일봉 데이터가 {len(df_all)}일분뿐이라 지표·지지저항·시그널 분석을 생략합니다(최소 30일 필요). 기본 차트만 표시합니다.")
+    st.warning(f"거래일 데이터가 {len(df_all)}일분뿐이라 지표·지지선·매수/매도 표시를 생략합니다(최소 30일 필요). 기본 차트만 보여드립니다.")
 
 tabs = st.tabs(["차트", "지표", "수급", "뉴스", "재무", "종합"])
 
 # ---------- 1. 차트 ----------
 with tabs[0]:
-    sub_day, sub_min = st.tabs(["일봉", "분봉"])
+    guide("하루 단위 주가 차트입니다. 빨간 막대는 오른 날, 파란 막대는 내린 날입니다. "
+          "<b>초록 가로선은 지지선</b>(주가가 내려오다 멈추는 자리), <b>빨간 가로선은 저항선</b>(올라가다 막히는 자리)입니다. "
+          "<b>▲ 빨간 세모는 매수 참고 날</b>, <b>▼ 파란 세모는 매도 참고 날</b>이며 마우스를 올리면 이유가 나옵니다. "
+          "아래쪽 작은 막대는 거래량입니다.")
+    sub_day, sub_min = st.tabs(["일봉 (하루 단위)", "분봉 (오늘 1분 단위)"])
     with sub_day:
-        o1, o2, o3, o4 = st.columns(4)
-        show_ma = o1.checkbox("이동평균", value=True, help="MA 5/20/60/120")
-        show_bb = o2.checkbox("볼린저밴드", value=False, help="20일, 2σ")
-        show_levels = o3.checkbox("지지선/저항선", value=True, disabled=not valid)
-        show_signals = o4.checkbox("매수·매도 포인트", value=True, disabled=not valid)
-        all_sig = st.checkbox("전체 시그널 표시", value=False, disabled=not (valid and show_signals),
-                              help="끄면 차트에 최근 12개 시그널만 표시합니다(아래 표는 항상 전체).")
-        st.plotly_chart(candle_chart(dfw, levels, sig, show_bb, show_levels and valid, show_signals and valid, show_ma,
+        with st.expander("자세한 설정 (차트에 표시할 항목 고르기)"):
+            o1, o2 = st.columns(2)
+            ma_sel = o1.multiselect("이동평균선 (최근 N일 평균 가격을 이은 선)", [5, 20, 60, 120], default=MA_DEFAULT,
+                                    format_func=lambda w: f"{w}일선")
+            show_bb = o2.checkbox("볼린저밴드 (가격이 보통 움직이는 범위 띠)", value=False)
+            show_levels = o1.checkbox("지지선 / 저항선", value=True, disabled=not valid)
+            show_signals = o2.checkbox("매수·매도 참고 표시 (▲▼)", value=True, disabled=not valid)
+            all_sig = st.checkbox("매수·매도 표시 전부 보기 (끄면 최근 12개만)", value=False, disabled=not (valid and show_signals))
+        lg = [("■", UP, "오른 날"), ("■", DOWN, "내린 날")] + [("━", MA_COLORS[w], f"{w}일선") for w in ma_sel]
+        if show_bb:
+            lg.append(("┅", "#616161", "볼린저밴드"))
+        if show_levels and valid:
+            lg += [("━", "#2e7d32", "지지선"), ("━", "#c62828", "저항선")]
+        if show_signals and valid:
+            lg += [("▲", UP, "매수 참고"), ("▼", DOWN, "매도 참고")]
+        legend_html(lg)
+        st.plotly_chart(candle_chart(dfw, levels, sig, show_bb, show_levels and valid, show_signals and valid, ma_sel,
                                      max_signals=None if all_sig else 12),
                         width="stretch", config=CHART_CFG)
         if valid:
             lc1, lc2 = st.columns(2)
             with lc1:
-                st.markdown("**지지선 / 저항선** (최근 120일 스윙 고·저점을 1.5% 이내로 묶어 터치 횟수 순)")
+                st.markdown("### 지지선 / 저항선")
+                st.markdown("<p class='small-note'>최근 120일 동안 주가가 여러 번 멈춘 가격대입니다. 많이 멈춘 순서로 골랐습니다.</p>", unsafe_allow_html=True)
                 lv_df = pd.DataFrame([{
                     "구분": "지지" if lv["kind"] == "support" else "저항",
                     "가격": f"{lv['price']:,.0f}",
-                    "현재가 대비": pct((lv["price"] / float(last["close"]) - 1) * 100, 1),
-                    "근거": lv["label"].split(" ", 1)[1] if lv["source"] == "pivot" else lv["label"].rsplit(" ", 1)[0],
+                    "현재가와 차이": pct((lv["price"] / float(last["close"]) - 1) * 100, 1),
+                    "이유": lv["label"].split(" ", 1)[1] if lv["source"] == "pivot" else lv["label"].rsplit(" ", 1)[0],
                 } for lv in sorted(levels, key=lambda v: -v["price"])])
-                table(lv_df, ["구분", "가격", "근거"])
+                table(lv_df, ["구분", "가격", "현재가와 차이", "이유"])
             with lc2:
                 sw = sig[(sig.index >= dfw.index[0])]
-                st.markdown(f"**매수·매도 포인트** (표시 기간 내 {len(sw)}건, 최근순 · 차트에는 {'전체' if all_sig else '최근 12개'} 표시)")
+                st.markdown("### 매수·매도 참고 날짜")
+                st.markdown(f"<p class='small-note'>선택한 기간에 {len(sw)}건, 최근 것이 위입니다. 차트에는 {'전부' if all_sig else '최근 12개만'} 표시됩니다.</p>",
+                            unsafe_allow_html=True)
                 if sw.empty:
-                    st.info("표시 기간에 발생한 시그널이 없습니다.")
+                    st.info("선택한 기간에 해당하는 날이 없습니다.")
                 else:
                     sw_df = pd.DataFrame({
                         "날짜": [d.strftime("%Y-%m-%d") for d in sw.index],
-                        "구분": ["🔺 매수" if t == "buy" else "🔻 매도" for t in sw["type"]],
+                        "매수/매도": ["▲ 매수" if t == "buy" else "▼ 매도" for t in sw["type"]],
                         "가격": [f"{p:,.0f}" for p in sw["price"]],
-                        "사유": sw["reason"].values,
+                        "이유": sw["reason"].values,
                     }).iloc[::-1]
-                    table(sw_df, ["날짜", "구분", "사유"], height=min(400, 38 + 35 * len(sw_df)))
-        st.caption("매수 규칙: 골든크로스(5/20) · RSI 30 이하 반등+거래량 증가 · 지지선 1% 근접 후 양봉 · 저항선 돌파+거래량 1.5배  |  "
-                   "매도 규칙: 데드크로스 · RSI 70 이상에서 꺾임 · 저항선 근접 후 음봉 · 20일선 이탈")
+                    table(sw_df, ["날짜", "매수/매도", "이유"], height=min(420, 45 + 42 * len(sw_df)))
+        st.caption("매수 표시 규칙: 골든크로스(5일선이 20일선을 위로 뚫음) · RSI 30 아래서 반등하며 거래량 증가 · 지지선 가까이서 양봉 · 저항선 돌파하며 거래량 1.5배  |  "
+                   "매도 표시 규칙: 데드크로스(5일선이 20일선 아래로) · RSI 70 위에서 꺾임 · 저항선 가까이서 음봉 · 20일선 아래로 이탈")
     with sub_min:
         mdf = load_minute(code)
+        guide("오늘 하루의 1분 단위 움직임입니다. 주황 선은 <b>평균 체결가(VWAP)</b>로, 오늘 거래된 평균 가격입니다. "
+              "현재가가 주황 선 위에 있으면 오늘 사는 힘이 더 센 편입니다.")
         if mdf is None or mdf.empty:
-            st.info("분봉 데이터가 없습니다 (장 시작 전이거나 거래가 없는 종목).")
+            st.info("오늘 분 단위 자료가 아직 없습니다 (장 시작 전이거나 거래가 없는 종목).")
         else:
-            st.markdown(f"**{mdf.index[0].strftime('%Y-%m-%d')} 1분봉 + VWAP**")
+            st.markdown(f"### {mdf.index[0].strftime('%Y-%m-%d')} 1분봉")
             st.plotly_chart(minute_chart(mdf), width="stretch", config=CHART_CFG)
             v = ind.vwap(mdf).iloc[-1]
-            st.caption(f"현재 VWAP {v:,.0f}원 · 마지막 체결 {mdf['close'].iloc[-1]:,.0f}원 "
-                       f"({'VWAP 위, 장중 매수 우위' if mdf['close'].iloc[-1] >= v else 'VWAP 아래, 장중 매도 우위'})")
+            st.caption(f"오늘 평균 체결가 {v:,.0f}원 · 마지막 체결가 {mdf['close'].iloc[-1]:,.0f}원 "
+                       f"({'평균보다 높음 → 장중 매수 우위' if mdf['close'].iloc[-1] >= v else '평균보다 낮음 → 장중 매도 우위'})")
 
 # ---------- 2. 지표 ----------
 with tabs[1]:
+    guide("주가의 상태를 숫자로 보여주는 <b>기술적 지표</b> 화면입니다. 표의 <b>상태·해석</b> 칸만 읽어도 됩니다. "
+          "RSI(과열·침체 정도) · MACD(추세의 힘) · 스토캐스틱(최근 가격 위치) · OBV(거래량으로 본 매집) · ATR(하루 변동 폭)을 차트로도 보여줍니다.")
     if not valid:
-        st.info("데이터가 부족해 지표를 계산할 수 없습니다.")
+        st.info("자료가 부족해 지표를 계산할 수 없습니다.")
     else:
-        st.markdown("**현재 지표 상태 해석**")
-        table(ind.interpret(df_all), ["지표", "상태", "해석"])
+        st.markdown("### 지금 지표 상태 한눈에 보기")
+        table(ind.interpret(df_all), ["지표", "현재값", "상태", "해석"])
         f1, f2 = indicator_charts(dfw)
         st.plotly_chart(f1, width="stretch", config=CHART_CFG)
         st.plotly_chart(f2, width="stretch", config=CHART_CFG)
 
 # ---------- 3. 거래량·수급 ----------
 with tabs[2]:
-    st.markdown("**최근 60일 거래량** (빨강 상승일 / 파랑 하락일, 검정선 20일 평균)")
+    guide("<b>거래량</b>(그날 사고판 주식 수)과 <b>수급</b>(외국인·기관·개인이 각각 얼마나 샀는지)을 보여줍니다. "
+          "거래량이 평소보다 크게 늘어난 날에는 그날 뉴스도 함께 보여드립니다. 순매수란 산 수량에서 판 수량을 뺀 것입니다.")
+    st.markdown("### 최근 60일 거래량")
+    st.markdown("<p class='small-note'>빨간 막대는 오른 날, 파란 막대는 내린 날, 검은 선은 20일 평균 거래량입니다.</p>", unsafe_allow_html=True)
     v60 = df_all.tail(60)
     vx = xcat(v60.index)
     vfig = go.Figure()
     vfig.add_trace(go.Bar(x=vx, y=v60["volume"], name="거래량",
                           marker_color=[UP if c >= p else DOWN for c, p in zip(v60["close"], v60["close"].shift(1).fillna(v60["close"]))],
                           hovertemplate="%{y:,.0f}<extra>거래량</extra>"))
-    vfig.add_trace(go.Scatter(x=vx, y=v60["ma20_vol"], name="20일 평균", line=dict(color="#424242", width=1.5),
+    vfig.add_trace(go.Scatter(x=vx, y=v60["ma20_vol"], name="20일 평균", line=dict(color="#212121", width=2.5),
                               hovertemplate="%{y:,.0f}<extra>20일 평균</extra>"))
     base_layout(vfig, 400)
-    vfig.update_xaxes(type="category", nticks=8, tickangle=-30, tickfont=dict(size=10))
+    vfig.update_xaxes(type="category", nticks=6, tickangle=-30, tickfont=dict(size=14))
     vfig.update_yaxes(tickformat=",")
     st.plotly_chart(vfig, width="stretch", config=CHART_CFG)
 
-    st.markdown("**거래량 급증일 TOP 5** (직전 20일 평균 대비 배수, 최근 60거래일)")
+    st.markdown("### 거래량이 크게 늘었던 날 TOP 5")
+    st.markdown("<p class='small-note'>최근 60거래일 중 평소(직전 20일 평균)보다 거래가 많이 몰린 날과 그날의 뉴스입니다.</p>", unsafe_allow_html=True)
     spikes = ind.volume_spikes(df_all)
     if spikes.empty:
-        st.info("거래량 데이터가 부족합니다.")
+        st.info("거래량 자료가 부족합니다.")
     else:
         news_by_day: dict[str, list[str]] = {}
         for n in load_news(code):
@@ -514,113 +628,120 @@ with tabs[2]:
         rows = []
         for d, r in spikes.iterrows():
             titles = news_by_day.get(d.strftime("%Y%m%d")) or load_day_news(name, d.strftime("%Y-%m-%d"))
-            rows.append({"날짜": d.strftime("%Y-%m-%d"), "거래량": f"{r['volume']:,.0f}", "20일 평균 대비": f"{r['ratio']:.1f}배",
-                         "등락률": pct(r["change_pct"]), "그날의 뉴스": " | ".join(titles[:2]) if titles else "(수집된 뉴스 없음)"})
-        table(pd.DataFrame(rows), ["날짜", "20일 평균 대비", "등락률", "그날의 뉴스"])
+            rows.append({"날짜": d.strftime("%Y-%m-%d"), "거래량(주)": f"{r['volume']:,.0f}", "평소 대비": f"{r['ratio']:.1f}배",
+                         "그날 등락률": pct(r["change_pct"]), "그날의 뉴스": " | ".join(titles[:2]) if titles else "(수집된 뉴스 없음)"})
+        table(pd.DataFrame(rows), ["날짜", "평소 대비", "그날 등락률", "그날의 뉴스"])
 
-    st.markdown("**투자자별 순매수 (최근 60거래일, 주식 수)**")
+    st.markdown("### 외국인 · 기관 · 개인 순매수 (최근 60거래일)")
     trend = load_trend(code)
     if trend is None or trend.empty:
-        st.info("투자자별 매매 동향 데이터가 없습니다.")
+        st.info("투자자별 매매 자료가 없습니다.")
     else:
         tx = xcat(trend.index)
-        st.markdown("일별 순매수")
+        st.markdown("<p class='small-note'>날마다 얼마나 샀는지(위 0보다 크면 산 것, 아래면 판 것). 단위는 주식 수입니다.</p>", unsafe_allow_html=True)
         tfig = go.Figure()
-        for col, label, color in (("foreign", "외국인", "#1565c0"), ("inst", "기관", "#ef6c00"), ("indiv", "개인", "#757575")):
+        for col, label, color in (("foreign", "외국인", "#1565c0"), ("inst", "기관", "#ef6c00"), ("indiv", "개인", "#546e7a")):
             tfig.add_trace(go.Bar(x=tx, y=trend[col], name=label, marker_color=color,
                                   hovertemplate="%{y:,.0f}주<extra>" + label + "</extra>"))
         base_layout(tfig, 400)
         tfig.update_layout(barmode="group", hovermode="x unified")
-        tfig.update_xaxes(type="category", nticks=8, tickangle=-30, tickfont=dict(size=10))
+        tfig.update_xaxes(type="category", nticks=6, tickangle=-30, tickfont=dict(size=14))
         tfig.update_yaxes(tickformat=",")
         st.plotly_chart(tfig, width="stretch", config=CHART_CFG)
 
-        st.markdown("누적 순매수 (기간 시작 = 0)")
+        st.markdown("<p class='small-note'>60일 동안 쌓아서 본 누적 순매수입니다. 선이 올라가면 계속 사 모으는 중입니다.</p>", unsafe_allow_html=True)
         cfig = go.Figure()
-        for col, label, color in (("foreign", "외국인", "#1565c0"), ("inst", "기관", "#ef6c00"), ("indiv", "개인", "#757575")):
-            cfig.add_trace(go.Scatter(x=tx, y=trend[col].cumsum(), name=label, line=dict(color=color, width=2),
+        for col, label, color in (("foreign", "외국인", "#1565c0"), ("inst", "기관", "#ef6c00"), ("indiv", "개인", "#546e7a")):
+            cfig.add_trace(go.Scatter(x=tx, y=trend[col].cumsum(), name=label, line=dict(color=color, width=3),
                                       hovertemplate="%{y:,.0f}주<extra>" + label + " 누적</extra>"))
         base_layout(cfig, 400)
-        cfig.update_xaxes(type="category", nticks=8, tickangle=-30, tickfont=dict(size=10))
+        cfig.update_xaxes(type="category", nticks=6, tickangle=-30, tickfont=dict(size=14))
         cfig.update_yaxes(tickformat=",")
         st.plotly_chart(cfig, width="stretch", config=CHART_CFG)
 
-        m1, m2, m3, m4 = st.columns(4)
+        m1, m2, m3, m4 = st.columns(2) + st.columns(2)
         for col_, (ccol, label) in zip((m1, m2, m3), (("foreign", "외국인"), ("inst", "기관"), ("indiv", "개인"))):
             s5, s20 = float(trend[ccol].tail(5).sum()), float(trend[ccol].tail(20).sum())
-            col_.metric(f"{label} 20일 누적", shares(s20), f"최근 5일 {shares(s5)}", delta_color="normal")
+            col_.metric(f"{label} 최근 20일 순매수", shares(s20), f"최근 5일 {shares(s5)}", delta_color="normal")
         fr = trend["foreign_ratio"].dropna()
         if len(fr) >= 2:
-            m4.metric("외국인 보유비율", f"{fr.iloc[-1]:.2f}%", f"{fr.iloc[-1] - fr.iloc[0]:+.2f}%p (기간 내 변화)")
-        st.caption(f"데이터 기준일 {trend.index[-1].strftime('%Y-%m-%d')} · 순매수 주식 수 기준 · 당일 수치는 장 마감 후 반영")
+            m4.metric("외국인 보유비율", f"{fr.iloc[-1]:.2f}%", f"{fr.iloc[-1] - fr.iloc[0]:+.2f}%p (60일 전보다)")
+        st.caption(f"자료 기준일 {trend.index[-1].strftime('%Y-%m-%d')} · 순매수는 주식 수 기준 · 오늘 수치는 장 마감 후 저녁에 반영됩니다")
 
 # ---------- 4. 뉴스 ----------
 with tabs[3]:
+    guide("이 종목의 <b>최신 뉴스</b>를 날짜별로 모아 보여줍니다(네이버 종목뉴스 + 구글뉴스). "
+          "<b>제목을 누르면 기사 원문</b>이 새 창으로 열립니다.")
     news = merge_news(code, name)
     today_news = news[news["time"].dt.normalize() == today] if not news.empty else news
     with st.container(border=True):
-        st.markdown(f"### 오늘 무슨 일? <span style='font-size:15px;color:#666'>({today.strftime('%Y-%m-%d')})</span>", unsafe_allow_html=True)
+        st.markdown(f"### 오늘 무슨 일? <span class='small-note'>({today.strftime('%Y-%m-%d')})</span>", unsafe_allow_html=True)
         if today_news.empty:
-            st.write("오늘 특이 뉴스 없음")
+            st.write("오늘 나온 뉴스가 아직 없습니다.")
         else:
             st.write(f"오늘 뉴스 **{len(today_news)}건**")
             for _, r in today_news.head(5).iterrows():
                 st.markdown(f"- {r['time'].strftime('%H:%M')} [{r['title']}]({r['url']}) · {r['press']}")
-    st.markdown(f"**최신 뉴스** (네이버 종목뉴스 + 구글뉴스, {len(news)}건)")
+    st.markdown(f"### 최신 뉴스 ({len(news)}건)")
     if news.empty:
         st.info("수집된 뉴스가 없습니다.")
     else:
         cur_day = None
         for _, r in news.head(60).iterrows():
-            d = r["time"].strftime("%Y-%m-%d (%a)")
+            d = r["time"].strftime("%Y-%m-%d") + " (" + "월화수목금토일"[r["time"].weekday()] + ")"
             if d != cur_day:
                 cur_day = d
                 st.markdown(f"**{d}**")
-            st.markdown(f"- `{r['time'].strftime('%H:%M')}` [{r['title']}]({r['url']}) · {r['press']} <span style='color:#999;font-size:12px'>{r['src']}</span>",
+            st.markdown(f"- {r['time'].strftime('%H:%M')} [{r['title']}]({r['url']}) · {r['press']} <span class='news-src'>({r['src']})</span>",
                         unsafe_allow_html=True)
 
 # ---------- 5. 재무 ----------
 with tabs[4]:
-    v1, v2, v3, v4, v5, v6 = st.columns(3) + st.columns(3)
-    v1.metric("PER", infos.get("PER", "-"), f"추정 {infos.get('추정PER', '-')}", delta_color="off")
-    v2.metric("PBR", infos.get("PBR", "-"))
-    v3.metric("EPS", infos.get("EPS", "-"), f"추정 {infos.get('추정EPS', '-')}", delta_color="off")
-    v4.metric("BPS", infos.get("BPS", "-"))
+    guide("회사가 <b>돈을 얼마나 벌고 있는지</b>(매출·이익)와 <b>주가가 비싼지 싼지</b>(PER·PBR)를 보여줍니다. "
+          "PER은 주가를 1주당 이익으로 나눈 값, PBR은 주가를 1주당 자산으로 나눈 값으로, 둘 다 <b>낮을수록 저평가</b>로 봅니다.")
+    v1, v2, v3, v4, v5, v6 = st.columns(2) + st.columns(2) + st.columns(2)
+    v1.metric("PER (주가 ÷ 1주당 이익)", infos.get("PER", "-"), f"올해 예상 {infos.get('추정PER', '-')}", delta_color="off")
+    v2.metric("PBR (주가 ÷ 1주당 자산)", infos.get("PBR", "-"))
+    v3.metric("EPS (1주당 이익, 원)", infos.get("EPS", "-"), f"올해 예상 {infos.get('추정EPS', '-')}", delta_color="off")
+    v4.metric("BPS (1주당 자산, 원)", infos.get("BPS", "-"))
     v5.metric("배당수익률", infos.get("배당수익률", "-"))
-    v6.metric("주당배당금", infos.get("주당배당금", "-"))
+    v6.metric("1주당 배당금 (원)", infos.get("주당배당금", "-"))
 
     fa, fq = load_finance(code, "annual"), load_finance(code, "quarter")
     if (fa is None or fa.empty) and (fq is None or fq.empty):
-        st.info("재무 데이터가 없습니다 (신규 상장 또는 미집계 종목).")
+        st.info("재무 자료가 없습니다 (새로 상장했거나 아직 집계되지 않은 종목).")
     else:
         for label, fdf in (("연간", fa), ("분기", fq)):
             if fdf is None or fdf.empty:
                 continue
-            st.markdown(f"**{label} 실적** (단위: 억원, %, 원 · (E)는 컨센서스)")
+            st.markdown(f"### {label} 실적")
+            st.markdown("<p class='small-note'>단위: 억원 · % · 원. (E)가 붙은 것은 증권사 예상치입니다.</p>", unsafe_allow_html=True)
             ffig = go.Figure()
             if "매출액" in fdf.index:
-                ffig.add_trace(go.Bar(x=list(fdf.columns), y=fdf.loc["매출액"], name="매출액", marker_color="#90a4ae",
+                ffig.add_trace(go.Bar(x=list(fdf.columns), y=fdf.loc["매출액"], name="매출액", marker_color="#78909c",
                                       hovertemplate="%{y:,.0f}억<extra>매출액</extra>"))
             if "영업이익" in fdf.index:
                 ffig.add_trace(go.Bar(x=list(fdf.columns), y=fdf.loc["영업이익"], name="영업이익", marker_color="#1565c0",
                                       hovertemplate="%{y:,.0f}억<extra>영업이익</extra>"))
             if "영업이익률" in fdf.index:
                 ffig.add_trace(go.Scatter(x=list(fdf.columns), y=fdf.loc["영업이익률"], name="영업이익률(%)", yaxis="y2",
-                                          line=dict(color="#ef6c00", width=2), mode="lines+markers",
+                                          line=dict(color="#ef6c00", width=3), marker=dict(size=10), mode="lines+markers",
                                           hovertemplate="%{y:.1f}%<extra>영업이익률</extra>"))
             base_layout(ffig, 400)
             ffig.update_layout(barmode="group", yaxis=dict(tickformat=","), yaxis2=dict(overlaying="y", side="right", ticksuffix="%", showgrid=False))
             st.plotly_chart(ffig, width="stretch", config=CHART_CFG)
             fmt = lambda v: "-" if pd.isna(v) else (f"{v:,.2f}" if abs(v) < 1000 else f"{v:,.0f}")  # noqa: E731
             core_rows = [r_ for r_ in ("매출액", "영업이익", "당기순이익", "영업이익률", "EPS", "PER", "PBR") if r_ in fdf.index]
-            st.dataframe(fdf.loc[core_rows].style.format(fmt), width="stretch", height=38 + 35 * len(core_rows))
+            st.dataframe(fdf.loc[core_rows].style.format(fmt), width="stretch", height=45 + 42 * len(core_rows))
             with st.expander(f"{label} 전체 항목 보기 ({len(fdf)}개)"):
-                st.dataframe(fdf.style.format(fmt), width="stretch", height=38 + 35 * len(fdf))
+                st.dataframe(fdf.style.format(fmt), width="stretch", height=45 + 42 * len(fdf))
 
 # ---------- 6. 종합 판단 ----------
 with tabs[5]:
+    guide("앞의 모든 내용을 <b>0∼100점</b>으로 합친 종합 판단입니다. 추세·수급·모멘텀(상승 탄력)·밸류에이션(싼 정도)·거래량 다섯 가지를 각각 점수 매겨 평균했습니다. "
+          "<b>65점 이상 매수 관심 · 45∼64점 관망 · 45점 미만 주의</b>입니다. 아래 <b>핵심 가격대</b>에서 지지·저항·손절·목표 가격을 확인하세요. 참고용이며 투자 권유가 아닙니다.")
     if not valid:
-        st.info("데이터가 부족해 종합 판단을 제공할 수 없습니다.")
+        st.info("자료가 부족해 종합 판단을 제공할 수 없습니다.")
     else:
         trend = load_trend(code)
         sc = ind.score(df_all, trend, infos)
@@ -630,38 +751,40 @@ with tabs[5]:
         with g2:
             grade = sc["grade"]
             box = {"매수 관심": st.success, "관망": st.warning, "주의": st.error}.get(grade, st.info)
-            box(f"### 종합 {sc['total']}점 · **{grade}**")
-            cols = st.columns(3) + st.columns(2)
+            box(f"## 종합 {sc['total']}점 · {grade}")
+            cols = st.columns(2) + st.columns(2) + st.columns(2)
             for c_, (k_, v_) in zip(cols, sc["scores"].items()):
                 c_.metric(k_, f"{v_}점")
-            st.markdown("**근거**")
+            st.markdown("### 이렇게 판단한 이유")
             for r in sc["reasons"]:
                 st.markdown(f"- {r}")
-            st.caption("점수 기준: 65점 이상 매수 관심 · 45~64점 관망 · 45점 미만 주의 (각 축 0~100, 단순 평균)")
+            st.caption("점수 기준: 65점 이상 매수 관심 · 45∼64점 관망 · 45점 미만 주의 (다섯 항목 각 0∼100점의 단순 평균)")
 
-        st.markdown("**핵심 가격대**")
+        st.markdown("### 핵심 가격대")
+        st.markdown("<p class='small-note'>지금 가격을 가운데 두고 위로는 저항(목표), 아래로는 지지와 손절 기준 가격을 정리했습니다.</p>", unsafe_allow_html=True)
         kp = ind.key_prices(df_all, levels)
         close = kp["현재가"]
 
         def row(label, lv, extra=None):
             if lv is None:
-                return {"구분": label, "가격": "-", "현재가 대비": "-", "근거": "해당 없음"}
+                return {"구분": label, "가격": "-", "현재가와 차이": "-", "이유": "해당 없음"}
             if isinstance(lv, dict):
-                return {"구분": label, "가격": f"{lv['price']:,.0f}", "현재가 대비": pct((lv["price"] / close - 1) * 100, 1), "근거": lv["label"]}
-            return {"구분": label, "가격": f"{lv:,.0f}", "현재가 대비": pct((lv / close - 1) * 100, 1), "근거": extra or ""}
+                return {"구분": label, "가격": f"{lv['price']:,.0f}", "현재가와 차이": pct((lv["price"] / close - 1) * 100, 1), "이유": lv["label"]}
+            return {"구분": label, "가격": f"{lv:,.0f}", "현재가와 차이": pct((lv / close - 1) * 100, 1), "이유": extra or ""}
 
         kp_rows = [
             row("2차 저항", kp["2차 저항"]),
             row("1차 저항 (1차 목표가)", kp["1차 저항"]) if kp["1차 저항"] else row("1차 목표가", kp["1차 목표가"], "저항 없음 → 현재가 +10%"),
-            {"구분": "현재가", "가격": f"{close:,.0f}", "현재가 대비": "0.0%", "근거": f"{df_all.index[-1].strftime('%Y-%m-%d')} 종가/현재가"},
+            {"구분": "현재가", "가격": f"{close:,.0f}", "현재가와 차이": "0.0%", "이유": f"{df_all.index[-1].strftime('%Y-%m-%d')} 종가/현재가"},
             row("1차 지지", kp["1차 지지"]),
             row("2차 지지", kp["2차 지지"]),
             row("손절 기준가", kp["손절 기준가"], kp["손절 근거"]),
         ]
-        table(pd.DataFrame(kp_rows), ["구분", "가격", "근거"])
+        table(pd.DataFrame(kp_rows), ["구분", "가격", "현재가와 차이", "이유"])
         rr = kp["손익비"]
         if not math.isnan(rr):
-            st.caption(f"1차 목표가까지 기대수익 {pct((kp['1차 목표가'] / close - 1) * 100, 1)} vs 손절까지 {pct((kp['손절 기준가'] / close - 1) * 100, 1)} → 손익비 약 {rr:.1f} : 1")
+            st.caption(f"1차 목표가까지 오르면 {pct((kp['1차 목표가'] / close - 1) * 100, 1)}, 손절 기준까지 내리면 {pct((kp['손절 기준가'] / close - 1) * 100, 1)} "
+                       f"→ 기대 이익 대비 감수할 손실 비율(손익비) 약 {rr:.1f} : 1")
 
 st.divider()
-st.caption(f"데이터: 네이버 증권 (일봉 기준일 {df_all.index[-1].strftime('%Y-%m-%d')}) · {DISCLAIMER}")
+st.markdown(f"<p class='small-note'>자료 출처: 네이버 증권 (기준일 {df_all.index[-1].strftime('%Y-%m-%d')})<br><b>{DISCLAIMER}</b></p>", unsafe_allow_html=True)
