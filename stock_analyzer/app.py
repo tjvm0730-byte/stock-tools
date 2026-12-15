@@ -14,9 +14,10 @@ import plotly.graph_objects as go
 import streamlit as st
 from plotly.subplots import make_subplots
 
-from stock_analyzer import indicators as ind
-from stock_analyzer import naver_data as nd
+import indicators as ind
+import naver_data as nd
 
+st.set_page_config(page_title="종목분석기", page_icon="📈", layout="wide")
 
 KST = ZoneInfo("Asia/Seoul")   # 배포 서버(UTC)에서도 한국 날짜 기준으로 동작
 DISCLAIMER = "본 자료는 투자 참고용이며 특정 종목의 매수·매도 권유가 아닙니다. 투자 판단과 책임은 투자자 본인에게 있습니다."

@@ -12,7 +12,7 @@ import plotly.graph_objects as go
 import streamlit as st
 from plotly.subplots import make_subplots
 
-from flow_radar import naver_data as nd
+import naver_data as nd
 
 BASE = Path(__file__).resolve().parent
 CACHE = BASE / "data_cache"
@@ -23,6 +23,8 @@ DISCLAIMER = "본 자료는 투자 참고용이며 특정 종목의 매수·매�
 PERIODS = {"1일": 1, "3일": 3, "5일": 5, "10일": 10, "20일": 20}
 PAGES = ["📡 수급 레이더", "🔍 연속 순매수", "📈 종목 상세", "🌐 시장 흐름"]
 DEFAULT_KOSPI, DEFAULT_KOSDAQ = 200, 100
+
+st.set_page_config(page_title="외국인·기관 수급 레이더", page_icon="📡", layout="wide", initial_sidebar_state="auto")
 
 st.markdown(
     """<style>
