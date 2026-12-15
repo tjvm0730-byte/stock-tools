@@ -12,7 +12,7 @@ import plotly.graph_objects as go
 import streamlit as st
 from plotly.subplots import make_subplots
 
-import naver_data as nd
+from flow_radar import naver_data as nd
 
 BASE = Path(__file__).resolve().parent
 CACHE = BASE / "data_cache"
@@ -24,10 +24,9 @@ PERIODS = {"1일": 1, "3일": 3, "5일": 5, "10일": 10, "20일": 20}
 PAGES = ["📡 수급 레이더", "🔍 연속 순매수", "📈 종목 상세", "🌐 시장 흐름"]
 DEFAULT_KOSPI, DEFAULT_KOSDAQ = 200, 100
 
-st.set_page_config(page_title="외국인·기관 수급 레이더", page_icon="📡", layout="wide", initial_sidebar_state="auto")
 st.markdown(
     """<style>
-    .block-container{padding-top:3.2rem;padding-bottom:2rem}
+    .block-container{padding-top:3.6rem;padding-bottom:2rem}
     div[data-testid="stMetricValue"]{font-size:1.45rem}
     div[data-testid="stMetricLabel"]{font-size:.8rem}
     h1{font-size:1.7rem !important}
