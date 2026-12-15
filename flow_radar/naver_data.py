@@ -136,15 +136,12 @@ def get_index_daily(index: str = "KOSPI", days: int = 365) -> pd.DataFrame:
 
 # ---------- 수급 ----------
 def get_investor_trend(code: str, pages: int = 3, page_size: int = 20) -> pd.DataFrame:
-    """일별 투자자 순매수(주식수). columns: foreign, inst, indiv, close, volume, foreign_ratio. index=date"""
-    rows = []
-    for p in range(1, pages + 1):
-        j = _get(f"{_M}/stock/{code}/trend", {"pageSize": page_size, "page": p}) or []
-        if not j:
-            break
-        rows.extend(j)
-        if len(j) < page_size:
-            break
+    """일별 투자자 순매수(주식수). columns: foreign, inst, indiv, close, volume, foreign_ratio. index=date
+
+    네이버 API는 page를 무시하고 pageSize(최대 60)만 반영하므로 한 번에 pages*page_size 건을 요청한다.
+    """
+    want = min(max(pages * page_size, 1), 60)
+    rows = _get(f"{_M}/stock/{code}/trend", {"pageSize": want, "page": 1}) or []
     if not rows:
         return pd.DataFrame()
     df = pd.DataFrame([{
