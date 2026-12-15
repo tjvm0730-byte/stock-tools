@@ -1,14 +1,21 @@
-[theme]
-base = "light"
-primaryColor = "#1565c0"
-backgroundColor = "#ffffff"
-secondaryBackgroundColor = "#f5f7fa"
-textColor = "#222222"
-font = "sans serif"
-
 [server]
 headless = true
 runOnSave = false
 
 [browser]
 gatherUsageStats = false
+
+[theme]
+base = "light"
+primaryColor = "#d32f2f"
+backgroundColor = "#ffffff"
+secondaryBackgroundColor = "#f3f4f6"
+textColor = "#212121"
+borderColor = "#9e9e9e"
+showWidgetBorder = true
+font = "sans serif"
+baseFontSize = 19
+headingFontSizes = ["2.2rem", "1.7rem", "1.4rem", "1.25rem", "1.1rem", "1rem"]
+dataframeHeaderBackgroundColor = "#e9ecef"
+dataframeHeaderTextColor = "#212121"
+dataframeBorderColor = "#adb5bd"
