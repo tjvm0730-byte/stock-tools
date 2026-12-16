@@ -228,6 +228,26 @@ def candle_chart(dfw: pd.DataFrame, levels: list[dict], sig: pd.DataFrame,
     return fig
 
 
+AVG_COLOR, REBOUND_COLOR, STOP_COLOR = "#ef6c00", "#c62828", "#212121"   # 내 평단 주황 / 반등 확인 빨강 / 손절 검토 검정
+
+
+def mypos_chart(dfw: pd.DataFrame, avg: float, lines: list[tuple[float, str, str, str, str]]) -> go.Figure:
+    """캔들 + 내 평단·반등 확인·손절 검토 가격선. lines: (가격, 라벨, 색, 선 모양, 라벨 위치)."""
+    fig = candle_chart(dfw, [], None, False, False, False, [])
+    prices = [avg] + [p for p, *_ in lines]
+    lo = min(float(dfw["low"].min()), *prices) * 0.97
+    hi = max(float(dfw["high"].max()), *prices) * 1.03
+    for p, label, color, dash, pos in lines:
+        fig.add_hline(y=p, line=dict(color=color, dash=dash, width=2.5), row=1, col=1,
+                      annotation_text=label, annotation_position=pos,
+                      annotation_font=dict(size=15, color=color), annotation_bgcolor="rgba(255,255,255,0.6)")
+    fig.add_hline(y=avg, line=dict(color=AVG_COLOR, width=4), row=1, col=1,
+                  annotation_text=f"<b>내 평단 {avg:,.0f}원</b>", annotation_position="top left",
+                  annotation_font=dict(size=16, color=AVG_COLOR), annotation_bgcolor="rgba(255,255,255,0.9)")
+    fig.update_yaxes(range=[lo, hi], row=1, col=1)
+    return fig
+
+
 def minute_chart(m: pd.DataFrame) -> go.Figure:
     x = [d.strftime("%H:%M") for d in m.index]
     fig = make_subplots(rows=2, cols=1, shared_xaxes=True, row_heights=[0.75, 0.25], vertical_spacing=0.02)
@@ -400,6 +420,20 @@ h1 {font-size:2.2rem !important} h2 {font-size:1.7rem !important} h3 {font-size:
 .legend {display:flex; flex-wrap:wrap; gap:6px 18px; font-size:16px; color:#1a1a1a; margin:2px 0 4px 4px}
 .legend .sw {font-size:18px; margin-right:5px; font-weight:700}
 .small-note {color:#444; font-size:16px}
+.kpi-bar .mark {position:absolute; top:-6px; width:6px; height:26px; background:#ef6c00; border-radius:3px; margin-left:-3px}
+.mypos-now {background:#fff8e1; border-left:6px solid #ef6c00; color:#1a1a1a; font-size:18px; line-height:1.6;
+            padding:12px 16px; border-radius:6px; margin:4px 0 14px 0}
+.mypos-tbl {width:100%; border-collapse:collapse; font-size:17px; line-height:1.45; table-layout:fixed}
+.mypos-tbl th {background:#f3f5f8; color:#333; font-weight:700; text-align:left; padding:10px 8px; border-bottom:2px solid #d0d7e2}
+.mypos-tbl td {padding:10px 8px; border-bottom:1px solid #e3e7ee; vertical-align:top; overflow-wrap:anywhere}
+.mypos-tbl td.num {font-variant-numeric:tabular-nums; font-weight:700; white-space:nowrap}
+.mypos-tbl tr.avg td {background:#fff3e0} .mypos-tbl tr.now td {background:#eef4fb}
+.mypos-tbl col.c1 {width:22%} .mypos-tbl col.c2 {width:17%} .mypos-tbl col.c3 {width:17%} .mypos-tbl col.c4 {width:44%}
+@media (max-width: 600px) {
+  .mypos-tbl {font-size:15px} .mypos-tbl th, .mypos-tbl td {padding:8px 4px}
+  .mypos-tbl td.num {white-space:normal}
+  .mypos-tbl col.c1 {width:24%} .mypos-tbl col.c2 {width:22%} .mypos-tbl col.c3 {width:18%} .mypos-tbl col.c4 {width:36%}
+}
 </style>""", unsafe_allow_html=True)
 
 # ---------- 상단 컨트롤 ----------
@@ -513,7 +547,7 @@ else:
 if not valid:
     st.warning(f"거래일 데이터가 {len(df_all)}일분뿐이라 지표·지지선·매수/매도 표시를 생략합니다(최소 30일 필요). 기본 차트만 보여드립니다.")
 
-tabs = st.tabs(["차트", "지표", "수급", "뉴스", "재무", "종합"])
+tabs = st.tabs(["차트", "지표", "수급", "뉴스", "재무", "종합", "💰 내 평단"])
 
 # ---------- 1. 차트 ----------
 with tabs[0]:
@@ -785,6 +819,146 @@ with tabs[5]:
         if not math.isnan(rr):
             st.caption(f"1차 목표가까지 오르면 {pct((kp['1차 목표가'] / close - 1) * 100, 1)}, 손절 기준까지 내리면 {pct((kp['손절 기준가'] / close - 1) * 100, 1)} "
                        f"→ 기대 이익 대비 감수할 손실 비율(손익비) 약 {rr:.1f} : 1")
+
+# ---------- 7. 내 평단 ----------
+def money_unit(v: float) -> tuple[str, str]:
+    """평가손익 금액을 (부호 있는 숫자, 단위)로. 예: (-312만 → ('-312', '만원'))."""
+    a = abs(v)
+    if a >= 1e8:
+        return f"{v / 1e8:+,.2f}", "억원"
+    if a >= 1e4:
+        return f"{v / 1e4:+,.0f}", "만원"
+    return f"{v:+,.0f}", "원"
+
+
+with tabs[6]:
+    guide("<b>내 평단</b>(평균 매입가)만 넣으면 <b>내 수익률</b>과 함께 <b>반등 때 확인할 가격</b>, <b>손절을 검토할 가격</b>을 한 화면에 정리해 드립니다. "
+          "지금 내 자리와 가격대별 대응 기준(그 가격이 되면 내 수익률이 얼마인지)도 함께 보여주고, 그 가격들을 차트 위에 선으로 그립니다. "
+          "<b>참고용이며 투자 권유가 아닙니다.</b>")
+    p1, p2 = st.columns(2)
+    avg = p1.number_input("내 평단 (평균 매입가, 원)", min_value=0, value=None, step=100, placeholder="예: 200000",
+                          key=f"mypos_avg_{code}")
+    qty = p2.number_input("보유 주식 수 (선택, 주)", min_value=0, value=None, step=1, placeholder="예: 100",
+                          key=f"mypos_qty_{code}")
+    if not avg:
+        st.info("위 칸에 **내 평단(평균 매입가)** 을 숫자로 넣고 Enter를 누르세요. 예: 200000 (콤마 없이). "
+                "보유 주식 수까지 넣으면 평가손익(지금 팔았다고 가정한 이익·손실 금액)도 계산됩니다.")
+    else:
+        avg = float(avg)
+        qty = int(qty) if qty else 0
+        kp = ind.key_prices(df_all, levels) if valid else {}
+        price = kp["현재가"] if kp else float(last["close"])
+        ret = (price / avg - 1) * 100
+        ret_color = UP if ret > 0 else (DOWN if ret < 0 else GREY)
+
+        # 1) KPI 타일
+        if qty:
+            pnl = (price - avg) * qty
+            pnl_tile = tile(f"평가손익 ({qty:,}주)", unit(*money_unit(pnl)),
+                            f"평가금액 {big_won(price * qty)}원 · 산 금액 {big_won(avg * qty)}원", ret_color)
+        else:
+            pnl_tile = tile("평가손익", "-", "보유 주식 수를 넣으면 계산됩니다")
+        if price < avg:
+            need = (avg / price - 1) * 100
+            be_tile = tile("본전까지 필요한 상승률", unit(f"+{need:.1f}", "%"), f"지금보다 {avg - price:,.0f}원 올라야 본전", UP)
+        else:
+            be_tile = tile("본전까지 필요한 상승률", "본전 위", f"평단보다 {price - avg:,.0f}원 위에 있습니다", UP if price > avg else GREY)
+        hi52, lo52 = ind.num(infos.get("52주 최고")), ind.num(infos.get("52주 최저"))
+        if math.isnan(hi52) or math.isnan(lo52):
+            yr = df_all.tail(252)
+            hi52, lo52 = float(yr["high"].max()), float(yr["low"].min())
+        if hi52 > lo52:
+            pos_now = (price - lo52) / (hi52 - lo52) * 100
+            pos_avg = (avg - lo52) / (hi52 - lo52) * 100
+            clamp = lambda v: min(max(v, 0), 100)  # noqa: E731
+            bar = (f"<div class='kpi-bar'><div style='width:{clamp(pos_now):.0f}%'></div>"
+                   f"<span class='mark' style='left:{clamp(pos_avg):.0f}%'></span></div>"
+                   f"<div class='kpi-sub' style='color:{GREY}'>파랑=지금 · <span style='color:{AVG_COLOR}'>주황=내 평단({pos_avg:.0f}% 자리)</span></div>")
+            pos_tile = tile("지금 내 자리 (1년 최저~최고 사이)", unit(f"{pos_now:.0f}", "%"), None, extra_html=bar)
+        else:
+            pos_tile = tile("지금 내 자리", "-")
+        st.markdown("<div class='kpi-grid'>" + "".join([
+            tile("내 수익률 (현재가 기준)", unit(f"{ret:+.1f}", "%"), f"현재가 {price:,.0f}원 · 내 평단 {avg:,.0f}원", ret_color),
+            pnl_tile, be_tile, pos_tile,
+        ]) + "</div>", unsafe_allow_html=True)
+
+        if not kp:
+            st.info("거래일 자료가 부족해 반등·손절 가격대는 계산하지 못했습니다. 수익률만 참고하세요.")
+        else:
+            r1, r2, s1, s2 = kp["1차 저항"], kp["2차 저항"], kp["1차 지지"], kp["2차 지지"]
+            stop = kp["손절 기준가"]
+            r1p = r1["price"] if r1 else kp["1차 목표가"]
+            r2p = r2["price"] if r2 else None
+
+            # 2) 지금 내 자리 한 줄
+            if price >= avg:
+                where = f"지금 가격(<b>{price:,.0f}원</b>)은 내 평단보다 <b style='color:{UP}'>{ret:+.1f}%</b> 위, 수익 구간입니다."
+            else:
+                where = f"지금 가격(<b>{price:,.0f}원</b>)은 내 평단보다 <b style='color:{DOWN}'>{ret:.1f}%</b> 아래, 손실 구간입니다."
+            if avg > price:
+                if avg <= r1p:
+                    where += f" 평단이 1차 반등 확인 가격({r1p:,.0f}원)보다 아래라, <b>첫 번째 반등 구간 안에서 본전 회복</b>이 가능한 자리입니다."
+                elif r2p and avg <= r2p:
+                    where += (f" 평단이 1차 반등 확인 가격({r1p:,.0f}원)보다 위에 있어, <b>1차 가격을 넘고 2차 가격({r2p:,.0f}원) 전에서 본전</b>이 됩니다.")
+                else:
+                    where += " 평단이 위쪽 저항 가격들보다도 높아, <b>본전까지는 저항을 여러 번 넘어야 하는 자리</b>입니다."
+            where += f" 아래로는 <b>{stop:,.0f}원</b>(손절을 검토할 가격, 그때 내 수익률 {pct((stop / avg - 1) * 100, 1)})을 함께 보세요."
+            st.markdown("### 지금 내 자리")
+            st.markdown(f"<div class='mypos-now'>{where}</div>", unsafe_allow_html=True)
+
+            # 3) 가격대별 대응 기준 표
+            def mean_res(p: float, first: bool) -> str:
+                base = "반등 때 먼저 확인할 가격 (위에서 막혔던 자리)" if first else "반등 때 두 번째로 확인할 가격"
+                if p < avg:
+                    return base + " · 여기까지 올라도 아직 본전 아래"
+                return base + " · 여기서는 본전 위(수익 구간)"
+
+            items = []
+            if r2:
+                items.append(("2차 저항", r2p, mean_res(r2p, False) + f" — {r2['label']}", ""))
+            items.append(("1차 저항" if r1 else "1차 목표가", r1p,
+                          mean_res(r1p, True) + (f" — {r1['label']}" if r1 else " — 위쪽 저항이 없어 현재가 +10%로 잡음"), ""))
+            items.append(("현재가", price, "지금 가격", "now"))
+            if avg > r1p and (r2p is None or avg <= r2p):
+                avg_mean = "본전 가격 · 1차 저항보다 위라 1차 반등만으로는 본전 전 (본전 구간은 1차와 2차 저항 사이)"
+            elif r2p and avg > r2p:
+                avg_mean = "본전 가격 · 위쪽 저항들보다 높은 자리라 본전까지 시간이 걸릴 수 있는 구간"
+            elif avg < price:
+                avg_mean = "본전 가격 · 지금은 이 위에 있어 수익 구간"
+            else:
+                avg_mean = "본전 가격 · 이 가격 위로 올라오면 수익 구간"
+            items.append(("내 평단", avg, avg_mean, "avg"))
+            if s1:
+                items.append(("1차 지지", s1["price"], f"내려올 때 먼저 버티는지 확인할 가격 — {s1['label']}", ""))
+            if s2:
+                items.append(("2차 지지", s2["price"], f"1차 지지가 깨지면 다음으로 볼 가격 — {s2['label']}", ""))
+            items.append(("손절 검토 가격", stop, f"이 아래로 내려가면 손절을 검토할 가격 ({kp['손절 근거']})", ""))
+            items.sort(key=lambda t: -t[1])
+            body = ""
+            for label, p, mean, cls in items:
+                r = (p / avg - 1) * 100
+                c = UP if r > 0.05 else (DOWN if r < -0.05 else GREY)
+                body += (f"<tr class='{cls}'><td><b>{label}</b></td><td class='num'>{p:,.0f}</td>"
+                         f"<td class='num' style='color:{c}'>{r:+.1f}%</td><td>{mean}</td></tr>")
+            st.markdown("### 가격대별 대응 기준")
+            st.markdown("<p class='small-note'>가격이 높은 순서입니다. 각 가격이 되었을 때 <b>내 수익률</b>이 얼마인지와 그 가격의 의미를 정리했습니다.</p>",
+                        unsafe_allow_html=True)
+            st.markdown("<table class='mypos-tbl'><colgroup><col class='c1'><col class='c2'><col class='c3'><col class='c4'></colgroup>"
+                        "<tr><th>구분</th><th>가격(원)</th><th>그 가격일 때 내 수익률</th><th>의미</th></tr>"
+                        + body + "</table>", unsafe_allow_html=True)
+
+            # 4) 차트
+            st.markdown("### 차트에서 보기")
+            side = lambda p: "top right" if p >= avg else "bottom right"  # noqa: E731  평단 선과 라벨이 겹치지 않게
+            lines = [(r1p, f"반등 때 확인할 가격 ① {r1p:,.0f}원", REBOUND_COLOR, "dash", side(r1p))]
+            if r2p:
+                lines.append((r2p, f"반등 때 확인할 가격 ② {r2p:,.0f}원", REBOUND_COLOR, "dot", side(r2p)))
+            lines.append((stop, f"손절 검토 가격 {stop:,.0f}원", STOP_COLOR, "dash", "bottom right"))
+            legend_html([("■", UP, "오른 날"), ("■", DOWN, "내린 날"), ("━", AVG_COLOR, "내 평단"),
+                         ("┅", REBOUND_COLOR, "반등 때 확인할 가격"), ("┅", STOP_COLOR, "손절 검토 가격")])
+            st.plotly_chart(mypos_chart(dfw, avg, lines), width="stretch", config=CHART_CFG)
+            st.caption("반등 때 확인할 가격 = 위쪽 저항(주가가 올라가다 막혔던 자리), 손절 검토 가격 = 2차 지지 1% 아래 또는 현재가 -7% 중 가까운 값. "
+                       "규칙으로 계산한 참고용 가격이며 투자 권유가 아닙니다.")
 
 st.divider()
 st.markdown(f"<p class='small-note'>자료 출처: 네이버 증권 (기준일 {df_all.index[-1].strftime('%Y-%m-%d')})<br><b>{DISCLAIMER}</b></p>", unsafe_allow_html=True)
