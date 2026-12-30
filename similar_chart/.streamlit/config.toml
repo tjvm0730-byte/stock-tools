@@ -1,0 +1,19 @@
+[theme]
+base = "light"
+primaryColor = "#1565c0"
+backgroundColor = "#ffffff"
+secondaryBackgroundColor = "#f3f5f8"
+textColor = "#1a1a1a"
+font = "sans serif"
+baseFontSize = 18
+headingFontSizes = ["2.2rem", "1.7rem", "1.4rem", "1.25rem"]
+headingFontWeights = [700, 700, 700, 600]
+metricValueFontSize = "2rem"
+metricValueFontWeight = 700
+
+[server]
+headless = true
+runOnSave = false
+
+[browser]
+gatherUsageStats = false
